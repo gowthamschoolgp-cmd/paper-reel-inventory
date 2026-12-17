@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Paper Reel Inventory</title>
+  <style>
+    :root { font-family: Inter, system-ui, Arial, sans-serif; color: #20241f; background: #f5f4ef; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { background: #183b32; color: white; padding: 22px max(24px, calc((100% - 1100px) / 2)); }
+    header h1 { margin: 0; font-size: 22px; }
+    main { max-width: 1100px; margin: 34px auto; padding: 0 20px 48px; }
+    .card { background: white; border: 1px solid #e5e4dc; border-radius: 14px; padding: 22px; margin-bottom: 18px; }
+    .login { max-width: 430px; margin: 70px auto; }
+    label { display: block; font-size: 14px; margin: 14px 0 6px; }
+    input { width: 100%; padding: 12px; border: 1px solid #d2d4ca; border-radius: 8px; font: inherit; }
+    button { background: #21755e; border: 0; border-radius: 8px; color: white; cursor: pointer; font: inherit; padding: 11px 16px; }
+    button:hover { background: #185d4b; }
+    .secondary { background: #e8eee9; color: #183b32; }
+    .topline { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .muted { color: #68716b; }
+    .notice { color: #8b3d23; min-height: 22px; margin-top: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+    .stat { font-size: 28px; font-weight: 700; margin-top: 8px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 12px 10px; border-bottom: 1px solid #ecebe5; white-space: nowrap; }
+    th { color: #68716b; font-size: 12px; text-transform: uppercase; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header><h1>Paper Reel Inventory</h1></header>
+
+  <main>
+    <section id="login" class="card login">
+      <h2>Sign in</h2>
+      <p class="muted">Use an existing Paper Reel account.</p>
+      <form id="login-form">
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="username" required />
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required />
+        <p><button id="login-button" type="submit">Sign in</button></p>
+      </form>
+      <p id="login-message" class="notice"></p>
+    </section>
+
+    <section id="app" class="hidden">
+      <div class="card topline">
+        <div>
+          <h2 id="welcome" style="margin:0 0 6px">Dashboard</h2>
+          <div id="user-role" class="muted"></div>
+        </div>
+        <button id="signout" class="secondary">Sign out</button>
+      </div>
+
+      <p id="app-message" class="notice"></p>
+      <div id="dashboard-content"></div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+    const SUPABASE_URL = "https://uozqsgtxuesnhhlrjozv.supabase.co";
+    const SUPABASE_PUBLISHABLE_KEY = "PASTE_YOUR_PUBLISHABLE_KEY_HERE";
+    const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+
+    const loginView = document.getElementById("login");
+    const appView = document.getElementById("app");
+    const loginMessage = document.getElementById("login-message");
+    const appMessage = document.getElementById("app-message");
+    const content = document.getElementById("dashboard-content");
+
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[char]);
+    }
+
+    function showLogin(message = "") {
+      loginView.classList.remove("hidden");
+      appView.classList.add("hidden");
+      loginMessage.textContent = message;
+    }
+
+    function showApp() {
+      loginView.classList.add("hidden");
+      appView.classList.remove("hidden");
+    }
+
+    function emptyCard(title, detail) {
+      return `<div class="card"><h3>${escapeHtml(title)}</h3><p class="muted">${escapeHtml(detail)}</p></div>`;
+    }
+
+    async function loadDashboard() {
+      appMessage.textContent = "";
+      content.innerHTML = "";
+
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (userError || !user) return showLogin();
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("full_name, role")
+        .eq("id", user.id)
+        .single();
+
+      if (profileError || !profile) {
+        return showLogin("Could not load your profile. Ask an admin to check your account.");
+      }
+
+      if (profile.role === "pending") {
+        await supabase.auth.signOut();
+        return showLogin("Your account is awaiting admin approval.");
+      }
+
+      document.getElementById("welcome").textContent =
+        profile.full_name ? `Welcome, ${profile.full_name}` : "Dashboard";
+      document.getElementById("user-role").textContent = `Signed in as ${profile.role}`;
+      showApp();
+
+      if (profile.role === "admin") {
+        const { data: reels, error } = await supabase
+          .from("reels")
+          .select("reel_no, company, size, gsm, weight_kg, status")
+          .order("created_date", { ascending: false })
+          .limit(50);
+
+        if (error) {
+          appMessage.textContent = `Could not load reels: ${error.message}`;
+          return;
+        }
+
+        const rows = (reels ?? []).map((reel) => `
+          <tr>
+            <td>${escapeHtml(reel.reel_no)}</td>
+            <td>${escapeHtml(reel.company)}</td>
+            <td>${escapeHtml(reel.size)}</td>
+            <td>${escapeHtml(reel.gsm)}</td>
+            <td>${escapeHtml(reel.weight_kg)}</td>
+            <td>${escapeHtml(reel.status)}</td>
+          </tr>
+        `).join("");
+
+        content.innerHTML = `
+          <div class="grid">
+            <div class="card"><div class="muted">Reels shown</div><div class="stat">${(reels ?? []).length}</div></div>
+            <div class="card"><div class="muted">Access</div><div class="stat">Admin</div></div>
+          </div>
+          <div class="card">
+            <h3>Reels</h3>
+            ${(reels ?? []).length
+              ? `<div class="table-wrap"><table>
+                  <thead><tr><th>Reel no.</th><th>Company</th><th>Size</th><th>GSM</th><th>Weight kg</th><th>Status</th></tr></thead>
+                  <tbody>${rows}</tbody>
+                </table></div>`
+              : `<p class="muted">No reels have been added yet.</p>`}
+          </div>
+          ${emptyCard("Read-only preview", "Adding and editing inventory will be enabled after the database write policies are set up.")}
+        `;
+      } else if (profile.role === "worker") {
+        const [runsResult, batchesResult] = await Promise.all([
+          supabase.from("production_runs")
+            .select("die_no, ml_category, status, started_at")
+            .order("started_at", { ascending: false }).limit(20),
+          supabase.from("packing_batches")
+            .select("ml_category, status, created_at")
+            .order("created_at", { ascending: false }).limit(20)
+        ]);
+
+        if (runsResult.error || batchesResult.error) {
+          appMessage.textContent = runsResult.error?.message || batchesResult.error?.message;
+          return;
+        }
+
+        content.innerHTML = `
+          <div class="grid">
+            <div class="card"><div class="muted">Your production runs shown</div><div class="stat">${(runsResult.data ?? []).length}</div></div>
+            <div class="card"><div class="muted">Packing batches shown</div><div class="stat">${(batchesResult.data ?? []).length}</div></div>
+          </div>
+          ${emptyCard("Worker workspace", "This preview is read-only. Production and packing actions need write policies first.")}
+        `;
+      } else {
+        await supabase.auth.signOut();
+        showLogin("This account does not have app access.");
+      }
+    }
+
+    document.getElementById("login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = document.getElementById("login-button");
+      button.disabled = true;
+      loginMessage.textContent = "Signing in…";
+
+      const { error } = await supabase.auth.signInWithPassword({
+        email: document.getElementById("email").value,
+        password: document.getElementById("password").value
+      });
+
+      button.disabled = false;
+      if (error) {
+        loginMessage.textContent = error.message;
+        return;
+      }
+      await loadDashboard();
+    });
+
+    document.getElementById("signout").addEventListener("click", async () => {
+      await supabase.auth.signOut();
+      showLogin();
+    });
+
+    supabase.auth.onAuthStateChange((_event, session) => {
+      if (session) loadDashboard();
+      else showLogin();
+    });
+
+    loadDashboard();
+  </script>
+</body>
+</html>
